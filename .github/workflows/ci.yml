@@ -1,0 +1,189 @@
+name: CI - Campus Eats three-tier app
+
+on:
+  push:
+    branches:
+      - main
+      - feature/ci-cd
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  COMPOSE_PROJECT_NAME: campus-eats-ci-${{ github.run_id }}
+
+jobs:
+  integration-tests:
+    name: Build and integration test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate CI-only environment file
+        run: |
+          cat > .env <<EOF
+          POSTGRES_USER=ci_user
+          POSTGRES_PASSWORD=ci_$(openssl rand -hex 12)
+          POSTGRES_DB=campus_eats_ci
+          EOF
+          chmod 600 .env
+          echo "CI .env created (values hidden)"
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build Docker images
+        run: docker compose build
+
+      - name: Start frontend, backend and db
+        run: docker compose up -d
+
+      - name: Wait for database and application
+        run: |
+          set -e
+          echo "Waiting for PostgreSQL..."
+          for i in $(seq 1 60); do
+            if docker compose exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null 2>&1; then
+              echo "PostgreSQL is ready"
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "ERROR: PostgreSQL did not become ready in time"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Waiting for Flask API through Nginx..."
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/api/stats >/dev/null 2>&1; then
+              echo "Application is ready"
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "ERROR: Application did not become ready in time"
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Verify seed data and business logic
+        run: |
+          set -e
+          python3 - <<'PY'
+          import json
+          import urllib.request
+
+          BASE = "http://localhost:8080"
+
+          def get(path):
+              with urllib.request.urlopen(BASE + path) as response:
+                  assert response.status == 200, path
+                  return json.load(response)
+
+          foods = get("/api/food-items")
+          assert foods["success"] and len(foods["food_items"]) == 5, foods
+
+          feedback = get("/api/feedback")
+          assert feedback["success"] and len(feedback["feedback"]) == 6, feedback
+
+          stats = get("/api/stats")["stats"]
+          assert stats["total_feedback"] == 6, stats
+          assert stats["average_rating"] == 3.83, stats
+          assert stats["positive"] == 4, stats
+          assert stats["neutral"] == 1, stats
+          assert stats["negative"] == 1, stats
+          assert stats["rating_distribution"] == {"1": 0, "2": 1, "3": 1, "4": 2, "5": 2}, stats
+
+          print("Initial data and statistics verified")
+          PY
+
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT COUNT(*) FROM food_items;"' | grep -qx 5
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT COUNT(*) FROM feedback;"' | grep -qx 6
+          echo "Database seed rows verified with psql"
+
+      - name: Test frontend page and GET APIs
+        run: |
+          set -e
+          for path in / /css/style.css /js/script.js /vendor/chart.umd.min.js /api/food-items /api/feedback /api/stats; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" "http://localhost:8080$path")
+            echo "$path -> $code"
+            [ "$code" = "200" ]
+          done
+          curl -fsS http://localhost:8080/ | grep -q "Live Data from PostgreSQL"
+          curl -fsS http://localhost:8080/ | grep -q 'id="barChart"'
+          curl -fsS http://localhost:8080/ | grep -q 'id="doughnutChart"'
+          echo "Frontend page and all GET APIs verified"
+
+      - name: Test submission, validation and stats update
+        run: |
+          set -e
+          python3 - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          BASE = "http://localhost:8080"
+
+          def post(payload):
+              request = urllib.request.Request(
+                  BASE + "/api/feedback",
+                  data=json.dumps(payload).encode(),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(request) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as error:
+                  return error.code, json.load(error)
+
+          status, body = post({
+              "student_name": "CI Check",
+              "food_id": 1,
+              "rating": 5,
+              "comment": "CI submission",
+          })
+          assert status == 200 and body["success"], (status, body)
+
+          status, body = post({"food_id": 1, "rating": 6})
+          assert status == 400 and not body["success"], (status, body)
+          assert body["message"] == "Rating must be between 1 and 5.", body
+
+          status, body = post({"rating": 4})
+          assert status == 400 and not body["success"], (status, body)
+          assert body["message"] == "Please select a food item.", body
+
+          with urllib.request.urlopen(BASE + "/api/stats") as response:
+              stats = json.load(response)["stats"]
+          assert stats["total_feedback"] == 7, stats
+          assert stats["positive"] == 5, stats
+
+          with urllib.request.urlopen(BASE + "/api/feedback") as response:
+              rows = json.load(response)["feedback"]
+          assert any(
+              row["student_name"] == "CI Check" and row["rating"] == 5 for row in rows
+          ), rows
+
+          print("Submission, validation and statistics update verified")
+          PY
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          echo "--- container status ---"
+          docker compose ps
+          echo "--- container logs ---"
+          docker compose logs --tail=200
+
+      - name: Clean up CI containers and volume
+        if: always()
+        run: docker compose down -v

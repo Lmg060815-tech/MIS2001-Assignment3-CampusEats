@@ -325,3 +325,44 @@ Three screenshots from the original working version:
 **Debugging method used (for your report):** reproduce the error → read the
 terminal traceback / browser console (F12 → Console) → locate the failing file
 and line → fix → re-test the same scenario to confirm.
+
+---
+
+## 11. Continuous Integration (GitHub Actions)
+
+The CI workflow is defined in `.github/workflows/ci.yml`.
+
+### Triggers
+
+- `push` to `main` and `feature/ci-cd`
+- `pull_request` targeting `main` (opened, synchronised, reopened)
+- `workflow_dispatch` (manual run from the Actions tab)
+
+### Runner and job
+
+A single job `integration-tests` runs on `ubuntu-latest`. It uses a unique
+`COMPOSE_PROJECT_NAME` per GitHub run, so CI containers and volumes never clash
+with anything else.
+
+### Steps
+
+1. Checkout the repository.
+2. Generate a CI-only `.env` with a randomly created password. The real local
+   password is never used and the file is not committed.
+3. `docker compose config --quiet` — validate the Compose configuration.
+4. `docker compose build` — build the frontend and backend images.
+5. `docker compose up -d` — start `frontend`, `backend` and `db`.
+6. Wait for PostgreSQL (`pg_isready`) and the app (`/api/stats`) with a
+   120-second timeout.
+7. Verify seed data via the API and `psql`: 5 food items, 6 feedback rows,
+   statistics (`total=6`, `average=3.83`, `positive=4`, `neutral=1`,
+   `negative=1`) and the rating distribution.
+8. Test the frontend page, static assets and all GET APIs.
+9. Test a valid submission, an invalid rating and a missing food item, then
+   confirm the statistics change from 6 to 7 records.
+10. On failure, print `docker compose ps` and container logs.
+11. Always run `docker compose down -v` to remove CI containers and the CI
+    volume.
+
+This is **CI only**. It does not publish images, deploy to a server, or
+implement CD.
