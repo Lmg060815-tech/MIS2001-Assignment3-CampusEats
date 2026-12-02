@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <!-- The unique assignment title is inserted by Flask from app.py -->
-    <title>Student Feedback Dashboard developed by {{ student_name }}</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+    <!-- Static page served by Nginx; the student name is fixed in this file -->
+    <title>Student Feedback Dashboard developed by Lin Mengge</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/vendor/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -35,10 +35,10 @@
         <!-- Header -->
         <header class="dashboard-header">
             <div>
-                <h1>Student Feedback Dashboard developed by {{ student_name }}</h1>
+                <h1>Student Feedback Dashboard developed by Lin Mengge</h1>
                 <p class="subtitle">University Restaurant · Food &amp; Service Quality Monitoring</p>
             </div>
-            <div class="header-badge">Live Data from SQLite</div>
+            <div class="header-badge">Live Data from PostgreSQL</div>
         </header>
 
         <!-- Statistic Cards -->
@@ -183,12 +183,12 @@
 
         <footer class="page-footer">
             <p>Student Feedback Dashboard · MIS2001 Individual Assignment ·
-               Developed by {{ student_name }}</p>
+               Developed by Lin Mengge</p>
         </footer>
 
     </main>
 </div>
 
-<script src="{{ url_for('static', filename='script.js') }}"></script>
+<script src="/js/script.js"></script>
 </body>
 </html>

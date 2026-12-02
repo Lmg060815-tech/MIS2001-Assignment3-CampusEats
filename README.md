@@ -1,10 +1,14 @@
 # Student Feedback Dashboard developed by Lin Mengge
 
-MIS2001 Individual Assignment — a web-based feedback system for a university
+MIS2001 Individual Assignment 3 — a web-based feedback system for a university
 restaurant. Students submit feedback about food and services; restaurant
 managers view live statistics, charts, and full feedback records.
 
-**Technology stack:** HTML5 · CSS3 · JavaScript · Python (Flask) · SQLite · Chart.js
+**Technology stack:** HTML5 · CSS3 · JavaScript · Chart.js 4.4.3 (local copy) ·
+Python Flask · PostgreSQL · Nginx
+
+**Current status:** Step 3.3 Docker Containerization is complete. The three
+containers (`frontend`, `backend`, `db`) build and run with Docker Compose.
 
 ---
 
@@ -12,97 +16,120 @@ managers view live statistics, charts, and full feedback records.
 
 ```
 mis2001 assignment3/
-├── app.py                      # Flask backend: database + API endpoints
-├── requirements.txt            # Python dependency (Flask)
-├── .gitignore                  # Excludes venv, caches, local DB, secrets
-├── database.db                 # SQLite database (auto-created on first run, not submitted)
-├── templates/
-│   └── index.html              # Webpage structure (rendered by Flask)
-├── static/
-│   ├── style.css               # Blue-and-white theme, responsive layout
-│   └── script.js               # Form validation, API calls, Chart.js charts
-├── screenshot*.png             # Assignment screenshots
-└── venv/                       # Python virtual environment (local, not submitted)
+├── .env.example                  # Template of environment variables (safe to commit)
+├── .gitignore                    # Excludes venv, caches, .env, local DB files
+├── docker-compose.yml            # Defines frontend, backend and db services
+├── README.md                     # This document
+├── backend/
+│   ├── .dockerignore             # Keeps venv/.env/caches out of the image
+│   ├── Dockerfile                # python:3.12-slim + pinned dependencies
+│   ├── app.py                    # Flask REST API: validation, submission, statistics
+│   └── requirements.txt          # Pinned Python dependencies
+├── database/
+│   └── init.sql                  # PostgreSQL tables + 5 foods + 6 sample feedback rows
+├── frontend/
+│   ├── .dockerignore             # Keeps .env/caches out of the image
+│   ├── Dockerfile                # nginx:alpine + static files + nginx.conf
+│   ├── nginx.conf                # Static file serving + /api/ reverse proxy
+│   └── html/
+│       ├── index.html            # Static dashboard page (served by Nginx)
+│       ├── css/style.css         # Blue-and-white theme, responsive layout
+│       ├── js/script.js          # Form validation, API calls, Chart.js charts
+│       └── vendor/
+│           ├── chart.umd.min.js  # Chart.js 4.4.3, pinned local copy
+│           └── LICENSE.chartjs.md # MIT licence for Chart.js
+├── screenshot*.png               # Assignment screenshots
+└── venv/                         # Local virtual environment (not submitted)
 ```
 
-Chart.js is loaded from a public CDN in `index.html`, so an internet
-connection is needed for the charts to render.
+`database.db` may still exist locally from the original SQLite version. It is
+ignored by Git and is **not used** by the new architecture.
 
-## 2. How the Files Communicate
+---
+
+## 2. Three-Tier Architecture and Communication
 
 ```
  Browser (user)
-    │  loads page
+    │  GET / , /css/style.css , /js/script.js , /vendor/chart.umd.min.js
     ▼
- templates/index.html  ◄── Flask renders it at GET /  (app.py)
-    │  includes
-    ├──► static/style.css      (appearance)
-    └──► static/script.js      (behaviour)
-             │  fetch() JSON requests
-             ▼
-        app.py  (Flask API)
-             │  parameterised SQL
-             ▼
-        database.db  (SQLite)
+ Frontend: Nginx
+    │  location /api/  ──proxy_pass──►  http://backend:5000
+    ▼
+ Backend: Flask REST API
+    │  psycopg2 + DATABASE_URL
+    ▼
+ Database: PostgreSQL
 ```
 
-1. When you open `http://127.0.0.1:5000/`, Flask runs the `index()` function in
-   `app.py`, injects the student name into the title, and returns `index.html`.
-2. `script.js` runs in the browser. It calls three APIs with `fetch()`:
-   - `GET /api/food-items` → fills the food dropdown
-   - `GET /api/stats` → fills the 4 stat cards and both charts
-   - `GET /api/feedback` → fills the records table
-3. When the student submits the form, `script.js` first **validates in the
-   browser** (food item + rating required), then sends `POST /api/feedback`.
-   `app.py` **validates again on the server**, inserts the record into SQLite
-   with a parameterised query, and returns JSON. `script.js` then shows a
-   confirmation message and refreshes the stats, charts, and table —
-   so everything on the dashboard comes from the real database, never hardcoded.
+- **Frontend (Nginx)** — serves the static HTML/CSS/JS and the local Chart.js
+  file. It no longer depends on Flask template rendering. The student name is
+  written directly in `index.html`, so the visible UI is unchanged.
+- **Backend (Flask)** — only exposes REST API endpoints. It validates input,
+  writes feedback, and calculates statistics. It does not serve HTML.
+- **Database (PostgreSQL)** — an independent service. Tables and sample data
+  are created by `database/init.sql` on first initialisation.
+
+Because the browser calls `/api/...` on the **same origin** as the page, Nginx
+forwards those requests to Flask and **no CORS configuration is needed**.
+`backend` is the Docker Compose service name and will be resolved by Docker's
+internal DNS in Step 3.3.
+
+---
 
 ## 3. API Endpoints
 
-| Method | Endpoint         | Purpose                                    |
-|--------|------------------|--------------------------------------------|
-| GET    | `/`              | Serve the dashboard webpage (HTML)         |
-| GET    | `/api/food-items`| List all food items for the dropdown       |
-| POST   | `/api/feedback`  | Validate and store a new feedback record   |
-| GET    | `/api/feedback`  | Return all feedback records (JSON)         |
-| GET    | `/api/stats`     | Return summary statistics for the dashboard|
+| Method | Endpoint           | Served by | Purpose                                    |
+|--------|--------------------|-----------|--------------------------------------------|
+| GET    | `/`                | Nginx     | Serve the static dashboard webpage         |
+| GET    | `/api/food-items`  | Flask     | List all food items for the dropdown       |
+| POST   | `/api/feedback`    | Flask     | Validate and store a new feedback record   |
+| GET    | `/api/feedback`    | Flask     | Return all feedback records (JSON)         |
+| GET    | `/api/stats`       | Flask     | Return summary statistics for the dashboard|
 
-## 4. Database Design & Data Dictionary
+All JSON field names and messages are unchanged from the original version.
 
-Two related tables in `database.db`. **Relationship: one-to-many** — one
+---
+
+## 4. Database Design & Data Dictionary (PostgreSQL)
+
+Two related tables in PostgreSQL. **Relationship: one-to-many** — one
 `food_items` row can receive many `feedback` rows. `feedback.food_id` is a
 foreign key referencing `food_items.food_id`.
 
 ### Table 1: `food_items`
 
-| Field      | Data type | Key / Constraint     | Description                  |
-|------------|-----------|----------------------|------------------------------|
-| `food_id`  | INTEGER   | **Primary key**, auto-increment | Unique dish ID      |
-| `food_name`| TEXT      | NOT NULL             | Name of the dish             |
-| `category` | TEXT      | NOT NULL             | Main Course / Beverage / Dessert |
-| `price`    | REAL      | NOT NULL             | Price in RM                  |
+| Field       | PostgreSQL type | Key / Constraint          | Description                       |
+|-------------|-----------------|---------------------------|-----------------------------------|
+| `food_id`   | SERIAL          | **Primary key**, auto-increment | Unique dish ID               |
+| `food_name` | TEXT            | NOT NULL                  | Name of the dish                  |
+| `category`  | TEXT            | NOT NULL                  | Main Course / Beverage / Dessert  |
+| `price`     | DOUBLE PRECISION| NOT NULL                  | Price in RM                       |
 
 ### Table 2: `feedback`
 
-| Field          | Data type | Key / Constraint                  | Description                          |
-|----------------|-----------|-----------------------------------|--------------------------------------|
-| `feedback_id`  | INTEGER   | **Primary key**, auto-increment   | Unique feedback ID                   |
-| `student_name` | TEXT      | Optional (NULL allowed)           | Student name (anonymous if empty)    |
-| `food_id`      | INTEGER   | **Foreign key** → `food_items.food_id`, NOT NULL | Which dish the feedback is about |
-| `rating`       | INTEGER   | NOT NULL, CHECK (1–5)             | Satisfaction rating from 1 to 5      |
-| `comment`      | TEXT      | Optional (NULL allowed)           | Written comment                      |
-| `submitted_at` | TEXT      | NOT NULL                          | Submission date & time (auto)        |
+| Field           | PostgreSQL type | Key / Constraint                     | Description                       |
+|-----------------|-----------------|--------------------------------------|-----------------------------------|
+| `feedback_id`   | SERIAL          | **Primary key**, auto-increment      | Unique feedback ID                |
+| `student_name`  | TEXT            | Optional (NULL allowed)              | Student name (Anonymous if empty) |
+| `food_id`       | INTEGER         | **Foreign key** → `food_items.food_id`, NOT NULL | Which dish the feedback is about |
+| `rating`        | INTEGER         | NOT NULL, CHECK (1–5)                | Satisfaction rating from 1 to 5   |
+| `comment`       | TEXT            | Optional (NULL allowed)              | Written comment                   |
+| `submitted_at`  | TEXT            | NOT NULL                             | Submission date & time (auto)     |
 
-### Sample data (seeded automatically on first run)
+`DOUBLE PRECISION` is used instead of `NUMERIC` because PostgreSQL `NUMERIC`
+becomes a Python `Decimal`, which `jsonify` cannot serialise. `SERIAL` replaces
+SQLite `AUTOINCREMENT`, and `%s` placeholders replace SQLite `?` placeholders.
+Foreign keys are enforced by PostgreSQL by default, so the SQLite
+`PRAGMA foreign_keys = ON` line is no longer needed.
 
-**food_items (5 rows):** Chicken Rice (RM 5.50), Beef Noodle Soup (RM 7.00),
-Vegetarian Fried Rice (RM 6.00), Iced Lemon Tea (RM 2.50), Chocolate Cake (RM 3.80)
+### Sample data (unchanged)
 
-**feedback (6 rows seeded):** ratings of 5, 4, 3, 5, 2, 4 across the dishes,
-with a mix of named and anonymous comments, so the charts show a realistic
-spread of positive / neutral / negative feedback on first launch.
+`database/init.sql` inserts the same 5 food items and the same 6 feedback
+records as the original SQLite version. Both inserts are guarded by
+`WHERE NOT EXISTS (...)` so they run only on a fresh database.
+
+---
 
 ## 5. Sentiment Classification Rule
 
@@ -112,126 +139,188 @@ spread of positive / neutral / negative feedback on first launch.
 | 3      | Neutral        |
 | 1–2    | Negative       |
 
-## 6. Installation & Running (beginner guide)
+This rule and the average-rating calculation are unchanged.
 
-**Step 1 — Open a terminal and go to the project folder**
+---
 
-Replace `<project folder>` with the path where you placed this project:
+## 6. Environment Variables
+
+Copy `.env.example` to `.env` and replace the placeholder values:
+
+```env
+POSTGRES_USER=campus
+POSTGRES_PASSWORD=change_me
+POSTGRES_DB=campus_eats
+```
+
+The real `.env` is ignored by Git. No database password is hardcoded in the
+source code. Docker Compose uses the same three values for the PostgreSQL
+container, the backend container, and the following `DATABASE_URL`:
+
+```
+DATABASE_URL=postgresql://<user>:<password>@db:5432/<database>
+```
+
+The Flask backend uses the independent `POSTGRES_USER`, `POSTGRES_PASSWORD`,
+`POSTGRES_DB`, `POSTGRES_HOST` and `POSTGRES_PORT` variables first, so a
+password containing URL-special characters does not need URL-encoding.
+`DATABASE_URL` is kept as a fallback for environments that provide only a URL.
+
+---
+
+## 7. Installation & Running (Docker Compose)
+
+### Step 1 — Install and start Docker
+
+Install Docker Desktop for your platform (macOS Apple Silicon or Intel,
+Windows, or Linux) and start it. Verify:
 
 ```bash
-cd "/path/to/<project folder>"
+docker --version
+docker compose version
+docker info
 ```
 
-**Step 2 — (First time only) create a virtual environment and install Flask**
-
-macOS / Linux:
+### Step 2 — Get the project and configure environment variables
 
 ```bash
-python3 -m venv venv
-./venv/bin/python -m pip install -r requirements.txt
+git clone <your-repository-url>
+cd MIS2001-Assignment3-CampusEats
+cp .env.example .env
 ```
 
-Windows (Command Prompt):
+Open `.env` and set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB`.
+The file is ignored by Git and will never be uploaded.
 
-```bat
-py -m venv venv
-venv\Scripts\python -m pip install -r requirements.txt
-```
-
-**Step 3 — Start the application**
-
-macOS / Linux:
+### Step 3 — Build and start the three containers
 
 ```bash
-./venv/bin/python app.py
+docker compose up -d --build
 ```
 
-Windows (Command Prompt):
+This builds `backend` and `frontend`, pulls `postgres:16-alpine`, creates the
+`pgdata` volume, runs `database/init.sql` on the first start, then starts all
+three services. The first start may take a few minutes.
 
-```bat
-venv\Scripts\python app.py
-```
+### Step 4 — Open the dashboard
 
-You will see output like `Running on http://127.0.0.1:5000`. On first run,
-`database.db` is created automatically with both tables and the sample data.
+Visit **http://localhost:8080** (or **http://127.0.0.1:8080**). Only the
+frontend port is published to the host; Nginx forwards `/api/...` to the
+backend inside the Docker network.
 
-If port 5000 is already in use (on macOS this can be the AirPlay Receiver),
-choose another port with the `PORT` environment variable:
+### Step 5 — Check status and logs
 
 ```bash
-PORT=5001 ./venv/bin/python app.py
+docker compose ps
+docker compose logs --tail=50
+docker compose exec db pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 ```
 
-Windows (Command Prompt):
+If your shell does not load the `.env` variables, run
+`set -a; . ./.env; set +a` first.
 
-```bat
-set PORT=5001
-venv\Scripts\python app.py
-```
-
-**Step 4 — Open the dashboard**
-
-Visit **http://127.0.0.1:5000** (or the port you chose in Step 3) in
-Chrome/Safari. The title "Student Feedback Dashboard developed by Lin Mengge"
-appears in the browser tab, the blue header, and the footer.
-
-**Step 5 — Stop the application**
-
-Press `Ctrl + C` in the terminal.
-
-> To reset the database to the original sample data, stop the app, delete
-> `database.db`, and start the app again.
-
-## 7. Testing Checklist (all verified during development)
-
-| # | Test case                          | Expected result                                            | Result |
-|---|------------------------------------|------------------------------------------------------------|--------|
-| 1 | Open `http://127.0.0.1:5000/`      | Page loads; title, 4 stat cards, 2 charts, form, table visible | Pass |
-| 2 | Food dropdown                      | Shows 5 seeded food items fetched from `/api/food-items`   | Pass |
-| 3 | Submit empty form                  | Red errors: "Please select a food item." / "Please select a rating." | Pass |
-| 4 | Submit without name/comment        | Accepted (both fields optional), stored as Anonymous/NULL  | Pass |
-| 5 | Submit valid feedback              | Green success message; form resets                          | Pass |
-| 6 | Database storage                   | New row appears in `feedback` table with auto timestamp     | Pass |
-| 7 | Dashboard auto-refresh             | Total count, average rating, positive/negative counts update immediately | Pass |
-| 8 | Bar chart                          | Rating distribution bars update after submission            | Pass |
-| 9 | Doughnut chart                     | Positive/Neutral/Negative proportions update                | Pass |
-| 10| Records table                      | New record appears at top with date, dish, name, rating, comment | Pass |
-| 11| Invalid data sent directly to API  | Server rejects: missing food item / rating outside 1–5      | Pass |
-| 12| Responsive layout                  | Sidebar collapses on narrow screens (resize browser to check) | Pass |
-
-**How to verify the database directly (optional):**
+### Step 6 — Stop the application
 
 ```bash
-sqlite3 database.db "SELECT * FROM feedback;"
-sqlite3 database.db "SELECT food_name, COUNT(*) FROM feedback f JOIN food_items fi ON f.food_id = fi.food_id GROUP BY food_name;"
+docker compose down
 ```
 
-## 8. Assignment Screenshots
+This stops and removes the containers and the internal network but **keeps the
+`pgdata` volume**, so feedback is not lost. To reset to the original sample
+data, stop the app and run `docker compose down -v` (this deletes the volume).
 
-Three ready-to-use screenshots were generated (each clearly shows the title
-"Student Feedback Dashboard developed by Lin Mengge"):
+### Running without Docker (optional)
+
+Install dependencies with `pip install -r backend/requirements.txt`, start a
+PostgreSQL instance, apply `database/init.sql`, set `DATABASE_URL`, then run
+`python backend/app.py`. The UI itself is static files and needs a static
+server such as Nginx; the Docker route is the recommended setup.
+
+---
+
+## 8. Testing Checklist
+
+### 8.1 Verified on the original single-tier version (Step 1)
+
+| # | Test case                          | Result |
+|---|------------------------------------|--------|
+| 1 | Page loads with title, 4 stat cards, 2 charts, form, table | Pass |
+| 2 | Food dropdown shows 5 seeded items | Pass |
+| 3 | Empty form shows validation errors | Pass |
+| 4 | Name/comment optional, stored as Anonymous/NULL | Pass |
+| 5 | Valid submission shows green success message | Pass |
+| 6 | New row stored with automatic timestamp | Pass |
+| 7 | Stats update immediately after submission | Pass |
+| 8 | Bar chart updates | Pass |
+| 9 | Doughnut chart updates | Pass |
+| 10 | New record appears at top of table | Pass |
+| 11 | Invalid API data is rejected by server | Pass |
+| 12 | Responsive layout on narrow screens | Pass |
+
+### 8.2 Static checks
+
+- `python -m py_compile backend/app.py` — passed.
+- `docker compose config --quiet` — passed.
+- No Jinja placeholders, `sqlite3`, `render_template` or CDN references remain
+  in the application source.
+- Local Chart.js 4.4.3 and its MIT licence are present.
+- `.env` and `database.db` are ignored by Git; `.env.example` is trackable.
+
+### 8.3 Verified with Docker Compose (Step 3.3)
+
+- `docker compose up -d --build` built both images and started all three
+  containers; `db` reported `healthy`.
+- `pg_isready` succeeded; `database/init.sql` created 5 food items and 6
+  feedback rows.
+- All static files and API endpoints returned HTTP 200 through
+  `http://127.0.0.1:8080`.
+- API submission stored a new row in PostgreSQL and updated `/api/stats`
+  from 6 to 7 records.
+- Invalid rating and missing food item were still rejected by the server.
+- A headless browser confirmed both Chart.js charts render from the local
+  vendor file and update after a UI submission; no JavaScript errors occurred.
+- Test rows were removed, restoring the original 6 sample records.
+- `docker compose down` (without `-v`) followed by `docker compose up -d`
+  preserved an identifiable test row; the test row was then removed.
+- Baseline stats after cleanup: total 6, average 3.83, positive 4, neutral 1,
+  negative 1, distribution `{1:0, 2:1, 3:1, 4:2, 5:2}`.
+
+**Bug found and fixed during testing:** `psycopg2` `cursor.execute()` returns
+`None`, so the first version of `/api/stats` chained `.fetchone()` and returned
+HTTP 500. It was changed to call `execute()` and `fetchone()` separately, then
+the backend image was rebuilt and re-tested successfully.
+
+---
+
+## 9. Assignment Screenshots
+
+Three screenshots from the original working version:
 
 1. `screenshot1_dashboard_overview.png` — header, stat cards, both charts
 2. `screenshot2_feedback_form.png` — the filled-in feedback form
 3. `screenshot3_feedback_records.png` — the records table after a real submission
 
-## 9. Actual Development & Debugging Record
+---
 
-All issues below were **actually encountered** while building and testing
-this project (no invented errors):
+## 10. Actual Development & Debugging Record
 
-1. **Flask not installed** — running `python3 -c "import flask"` failed with
-   `ModuleNotFoundError`. **Fix:** created a virtual environment and ran
-   `pip install -r requirements.txt` (Flask 3.0.3).
-2. **agent-browser CLI unavailable** — the first screenshot tool could not be
-   used because Node.js was not installed on this Mac (`command not found:
-   agent-browser`). **Fix:** switched to Python Playwright
-   (`pip install playwright` + `playwright install chromium`) to capture
-   browser screenshots for UI verification.
-3. **Duplicate default values on re-seeding** — during testing the database
-   file was deleted and recreated several times; to guarantee the sample data
-   is inserted only once per fresh database, seeding is guarded by
-   `SELECT COUNT(*)` checks before every `INSERT` batch in `app.py`.
+1. **Flask not installed** — `python3 -c "import flask"` failed with
+   `ModuleNotFoundError`. **Fix:** created a virtual environment and installed
+   Flask 3.0.3.
+2. **agent-browser CLI unavailable** — switched to Python Playwright for
+   browser screenshots.
+3. **Duplicate default values on re-seeding** — fixed with `SELECT COUNT(*)`
+   guards in the SQLite version; the PostgreSQL version uses
+   `WHERE NOT EXISTS (...)` guards in `database/init.sql`.
+4. **Architecture separation (Step 3.2)** — moved Flask-rendered HTML to a
+   static Nginx-served page, replaced SQLite with PostgreSQL, changed `?` to
+   `%s`, used `RealDictCursor`, cast `AVG()` to `float` so `jsonify` can
+   serialise it, and stored Chart.js locally.
+5. **Docker Containerization (Step 3.3)** — `/api/stats` initially returned
+   HTTP 500 because `psycopg2` `cursor.execute()` returns `None`. **Fix:**
+   call `execute()` and `fetchone()` separately, rebuild the backend image,
+   and re-test. Docker Compose, health checks and volume persistence were then
+   verified.
 
 **Debugging method used (for your report):** reproduce the error → read the
 terminal traceback / browser console (F12 → Console) → locate the failing file
