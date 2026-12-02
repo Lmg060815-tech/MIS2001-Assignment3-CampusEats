@@ -17,8 +17,10 @@ containers (`frontend`, `backend`, `db`) build and run with Docker Compose.
 ```
 mis2001 assignment3/
 ├── .env.example                  # Template of environment variables (safe to commit)
+├── .github/workflows/ci.yml      # CI + CD workflow
 ├── .gitignore                    # Excludes venv, caches, .env, local DB files
-├── docker-compose.yml            # Defines frontend, backend and db services
+├── docker-compose.yml            # Builds from source (default local development)
+├── docker-compose.published.yml  # Deploys using published GHCR images
 ├── README.md                     # This document
 ├── backend/
 │   ├── .dockerignore             # Keeps venv/.env/caches out of the image
@@ -325,3 +327,110 @@ Three screenshots from the original working version:
 **Debugging method used (for your report):** reproduce the error → read the
 terminal traceback / browser console (F12 → Console) → locate the failing file
 and line → fix → re-test the same scenario to confirm.
+
+---
+
+## 11. Continuous Integration (GitHub Actions)
+
+The CI workflow is defined in `.github/workflows/ci.yml`.
+
+### Triggers
+
+- `push` to `main` and `feature/ci-cd`
+- `pull_request` targeting `main` (opened, synchronised, reopened)
+- `workflow_dispatch` (manual run from the Actions tab)
+
+### Runner and job
+
+A single job `integration-tests` runs on `ubuntu-latest`. It uses a unique
+`COMPOSE_PROJECT_NAME` per GitHub run, so CI containers and volumes never clash
+with anything else.
+
+### Steps
+
+1. Checkout the repository.
+2. Generate a CI-only `.env` with a randomly created password. The real local
+   password is never used and the file is not committed.
+3. `docker compose config --quiet` — validate the Compose configuration.
+4. `docker compose build` — build the frontend and backend images.
+5. `docker compose up -d` — start `frontend`, `backend` and `db`.
+6. Wait for PostgreSQL (`pg_isready`) and the app (`/api/stats`) with a
+   120-second timeout.
+7. Verify seed data via the API and `psql`: 5 food items, 6 feedback rows,
+   statistics (`total=6`, `average=3.83`, `positive=4`, `neutral=1`,
+   `negative=1`) and the rating distribution.
+8. Test the frontend page, static assets and all GET APIs.
+9. Test a valid submission, an invalid rating and a missing food item, then
+   confirm the statistics change from 6 to 7 records.
+10. On failure, print `docker compose ps` and container logs.
+11. Always run `docker compose down -v` to remove CI containers and the CI
+    volume.
+
+CI runs for every push and pull request listed above. Image publishing (CD) is
+described below.
+
+---
+
+## 12. Continuous Delivery to GHCR
+
+### CI vs CD
+
+- **CI (Continuous Integration)** automatically builds and tests the code.
+- **CD (Continuous Delivery)** automatically publishes tested Docker images to
+  GitHub Container Registry (GHCR). It does not deploy to a server.
+
+### CD trigger
+
+The `publish-images` job has two conditions:
+
+- `needs: integration-tests` — it runs only after the CI job succeeds.
+- `if: github.event_name == 'push' && github.ref == 'refs/heads/main' ...`
+  — it runs only for a push to `main`. Pull Requests and `feature/ci-cd`
+  never publish images.
+
+### Permissions and credentials
+
+The CD job uses `GITHUB_TOKEN` with `packages: write` and `contents: read`.
+No personal access token is created or committed.
+
+### Image names and tags
+
+- `ghcr.io/<lowercase-owner>/campus-eats-frontend`
+- `ghcr.io/<lowercase-owner>/campus-eats-backend`
+- Tags: `latest` and `sha-<full commit SHA>`
+
+Both images are built for `linux/amd64` and `linux/arm64` using QEMU and
+Buildx, so Intel and Apple Silicon machines can both use them. PostgreSQL
+still uses the official `postgres:16-alpine` image.
+
+### Access control
+
+GHCR package visibility and permissions are managed separately from the
+GitHub repository. Repository collaborators are not guaranteed to have pull
+access to the packages; this must be checked and configured in the Packages
+settings by someone with the appropriate rights. This workflow does not
+change any visibility setting. For private images, local authentication
+requires credentials that have pull permission for the package (for example,
+a GitHub account with access used with `docker login ghcr.io`, or a token with
+`read:packages`). Ask the repository owner to grant access if needed.
+
+### Deploying with published images
+
+```bash
+cp .env.example .env
+# edit .env with real values
+# optional: export GHCR_OWNER=<lowercase-owner> IMAGE_TAG=latest
+docker compose -f docker-compose.published.yml up -d
+# stop with: docker compose -f docker-compose.published.yml down
+```
+
+Then open `http://localhost:8080`.
+
+### Keeping the source-build workflow
+
+```bash
+docker compose up -d --build
+```
+
+The original `docker-compose.yml` still builds from source and remains the
+default for local development.
