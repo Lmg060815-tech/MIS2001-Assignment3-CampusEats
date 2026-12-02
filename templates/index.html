@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- The unique assignment title is inserted by Flask from app.py -->
+    <title>Student Feedback Dashboard developed by {{ student_name }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<div class="layout">
+
+    <!-- ================= Sidebar Navigation ================= -->
+    <aside class="sidebar">
+        <div class="sidebar-logo">
+            <span class="logo-icon">🍽️</span>
+            <span class="logo-text">Campus Eats</span>
+        </div>
+        <nav class="sidebar-nav">
+            <a href="#dashboard-section" class="nav-link active">📊 Dashboard</a>
+            <a href="#feedback-form-section" class="nav-link">📝 Submit Feedback</a>
+            <a href="#records-section" class="nav-link">📋 Feedback Records</a>
+        </nav>
+        <div class="sidebar-footer">
+            <p>MIS2001 Assignment</p>
+            <p>Student Feedback Dashboard</p>
+        </div>
+    </aside>
+
+    <!-- ================= Main Content ================= -->
+    <main class="main-content">
+
+        <!-- Header -->
+        <header class="dashboard-header">
+            <div>
+                <h1>Student Feedback Dashboard developed by {{ student_name }}</h1>
+                <p class="subtitle">University Restaurant · Food &amp; Service Quality Monitoring</p>
+            </div>
+            <div class="header-badge">Live Data from SQLite</div>
+        </header>
+
+        <!-- Statistic Cards -->
+        <section id="dashboard-section" class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon total">💬</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-total">--</span>
+                    <span class="stat-label">Total Feedback</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon avg">⭐</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-avg">--</span>
+                    <span class="stat-label">Average Rating</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon positive">👍</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-positive">--</span>
+                    <span class="stat-label">Positive Reviews</span>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon negative">👎</div>
+                <div class="stat-info">
+                    <span class="stat-value" id="stat-negative">--</span>
+                    <span class="stat-label">Negative Reviews</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Charts -->
+        <section class="charts-grid">
+            <div class="chart-card">
+                <h2>Satisfaction Rating Distribution (1–5)</h2>
+                <div class="chart-container">
+                    <canvas id="barChart"></canvas>
+                </div>
+            </div>
+            <div class="chart-card">
+                <h2>Feedback Sentiment Proportion</h2>
+                <div class="chart-container">
+                    <canvas id="doughnutChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Feedback Form -->
+        <section id="feedback-form-section" class="form-card">
+            <h2>📝 Submit Your Feedback</h2>
+            <p class="form-hint">
+                Food item and rating are <strong>required</strong>. Your name and
+                comments are optional. The date and time are recorded automatically.
+            </p>
+
+            <form id="feedback-form" novalidate>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="student-name">Student Name (optional)</label>
+                        <input type="text" id="student-name" name="student_name"
+                               placeholder="e.g. Alice Wong" maxlength="100">
+                    </div>
+                    <div class="form-group">
+                        <label for="food-select">Food Item (required) *</label>
+                        <select id="food-select" name="food_id">
+                            <option value="">-- Loading food items... --</option>
+                        </select>
+                        <span class="error-msg" id="error-food"></span>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Satisfaction Rating (required) *</label>
+                        <div class="rating-group" id="rating-group">
+                            <label class="rating-option">
+                                <input type="radio" name="rating" value="1"> 1 ⭐
+                            </label>
+                            <label class="rating-option">
+                                <input type="radio" name="rating" value="2"> 2 ⭐
+                            </label>
+                            <label class="rating-option">
+                                <input type="radio" name="rating" value="3"> 3 ⭐
+                            </label>
+                            <label class="rating-option">
+                                <input type="radio" name="rating" value="4"> 4 ⭐
+                            </label>
+                            <label class="rating-option">
+                                <input type="radio" name="rating" value="5"> 5 ⭐
+                            </label>
+                        </div>
+                        <span class="error-msg" id="error-rating"></span>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="comment">Comments (optional)</label>
+                    <textarea id="comment" name="comment" rows="4"
+                              placeholder="Tell us about your dining experience..."
+                              maxlength="500"></textarea>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="btn-primary" id="submit-btn">
+                        Submit Feedback
+                    </button>
+                    <button type="reset" class="btn-secondary" id="reset-btn">
+                        Clear Form
+                    </button>
+                </div>
+
+                <div id="form-message" class="form-message hidden"></div>
+            </form>
+        </section>
+
+        <!-- Feedback Records Table -->
+        <section id="records-section" class="table-card">
+            <h2>📋 Feedback Records</h2>
+            <div class="table-wrapper">
+                <table id="feedback-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Date &amp; Time</th>
+                            <th>Food Item</th>
+                            <th>Student Name</th>
+                            <th>Rating</th>
+                            <th>Comment</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td colspan="6" class="loading-cell">Loading records...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <footer class="page-footer">
+            <p>Student Feedback Dashboard · MIS2001 Individual Assignment ·
+               Developed by {{ student_name }}</p>
+        </footer>
+
+    </main>
+</div>
+
+<script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
