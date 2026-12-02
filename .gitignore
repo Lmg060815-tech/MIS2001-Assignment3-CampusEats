@@ -11,7 +11,7 @@ __pycache__/
 .mypy_cache/
 .coverage
 
-# Local SQLite database (auto-created on first run)
+# Local database files (legacy SQLite file, dumps, etc.)
 *.db
 *.db-journal
 *.db-wal
@@ -22,6 +22,7 @@ __pycache__/
 # Secrets and local configuration
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 config_local.py
